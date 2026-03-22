@@ -1,0 +1,114 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    // Collection: users
+    // Document ID: userId (UID)
+    // Fields: uid, name, email, createdAt
+    //
+    // Collection: workoutPlans
+    // Document ID: planId
+    // Fields: day, exercises (array of objects)
+    //
+    // Collection: workoutLogs
+    // Document ID: logId
+    // Fields: userId, date, exercises (array of objects), completed, planId
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.userId;
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'createdAt']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
+             isValidEmail(data.email) &&
+             data.createdAt is string;
+    }
+
+    function isValidWorkoutLog(data) {
+      return data.keys().hasAll(['userId', 'date', 'exercises', 'completed']) &&
+             data.userId == request.auth.uid &&
+             data.date is string &&
+             data.exercises is list &&
+             data.completed is bool;
+    }
+
+    function isValidNutrition(data) {
+      return data.keys().hasAll(['userId', 'date', 'entries', 'totals']) &&
+             (data.userId == request.auth.uid || isAdmin()) &&
+             data.date is string &&
+             data.entries is list &&
+             data.totals is map;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        (request.auth.token.email == "gururajkaki378@gmail.com" || request.auth.token.email == "gururajkaki2@gmail.com") ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'user') == 'admin')
+      );
+    }
+
+    function isValidUserUpdate(data, prevData) {
+      return data.uid == prevData.uid &&
+             data.email == prevData.email &&
+             data.createdAt == prevData.createdAt &&
+             (data.get('role', 'user') == prevData.get('role', 'user') || 
+              (isAuthenticated() && (request.auth.token.email == "gururajkaki378@gmail.com" || request.auth.token.email == "gururajkaki2@gmail.com")));
+    }
+
+    // ===============================================================
+    // Match Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (isOwner(userId) || (request.auth.token.email == "gururajkaki378@gmail.com" || request.auth.token.email == "gururajkaki2@gmail.com") || (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'user') == 'admin'));
+      allow create: if isOwner(userId) && isValidUserProfile(request.resource.data) && 
+                    (request.resource.data.get('role', 'user') == 'user' || (request.auth.token.email == "gururajkaki378@gmail.com" || request.auth.token.email == "gururajkaki2@gmail.com"));
+      allow update: if isAuthenticated() && (
+        (isOwner(userId) && isValidUserProfile(request.resource.data) && isValidUserUpdate(request.resource.data, resource.data)) || 
+        ((request.auth.token.email == "gururajkaki378@gmail.com" || request.auth.token.email == "gururajkaki2@gmail.com") && isValidUserProfile(request.resource.data)) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'user') == 'admin' && isValidUserProfile(request.resource.data))
+      );
+    }
+
+    match /workoutPlans/{planId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /workoutLogs/{logId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid && isValidWorkoutLog(request.resource.data);
+      allow update: if isAuthenticated() && resource.data.userId == request.auth.uid && isValidWorkoutLog(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+    }
+
+    match /invites/{inviteId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /dailyNutrition/{nutritionId} {
+      allow read, write: if isAuthenticated() && (nutritionId.startsWith(request.auth.uid) || isAdmin());
+    }
+  }
+}

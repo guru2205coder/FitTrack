@@ -1,0 +1,5 @@
+{
+  "name": "FitTrack MVP",
+  "description": "A full-stack fitness tracking application for structured daily workout guidance, featuring workout planning, exercise tracking, and progress monitoring.",
+  "requestFramePermissions": []
+}

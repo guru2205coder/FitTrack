@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Stores user-specific profile information.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Unique identifier for the user." },
+        "name": { "type": "string", "description": "Full name of the user." },
+        "email": { "type": "string", "description": "Email address of the user." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "When the profile was created." },
+        "role": { "type": "string", "enum": ["admin", "user"], "description": "The user's role." },
+        "membershipStatus": { "type": "string", "enum": ["active", "expired", "none"], "description": "Current gym membership status." },
+        "membershipExpiry": { "type": "string", "format": "date-time", "description": "When the membership expires." },
+        "assignedPlans": { "type": "array", "items": { "type": "string" }, "description": "IDs of workout plans assigned to this user." },
+        "needsPasswordChange": { "type": "boolean", "description": "Whether the user needs to change their password on next login." },
+        "nutritionGoal": {
+          "type": "object",
+          "properties": {
+            "calories": { "type": "number" },
+            "protein": { "type": "number" },
+            "carbs": { "type": "number" },
+            "fats": { "type": "number" }
+          }
+        },
+        "physicalMetrics": {
+          "type": "object",
+          "properties": {
+            "weight": { "type": "number" },
+            "height": { "type": "number" },
+            "age": { "type": "number" },
+            "gender": { "type": "string", "enum": ["male", "female", "other"] },
+            "activityLevel": { "type": "string", "enum": ["sedentary", "lightly_active", "moderately_active", "very_active", "extra_active"] }
+          }
+        }
+      },
+      "required": ["uid", "name", "email", "createdAt"]
+    },
+    "DailyNutrition": {
+      "title": "Daily Nutrition",
+      "description": "Daily food intake and nutrition totals for a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "calories": { "type": "number" },
+              "protein": { "type": "number" },
+              "carbs": { "type": "number" },
+              "fats": { "type": "number" },
+              "timestamp": { "type": "string", "format": "date-time" }
+            },
+            "required": ["id", "name", "calories", "protein", "carbs", "fats", "timestamp"]
+          }
+        },
+        "totals": {
+          "type": "object",
+          "properties": {
+            "calories": { "type": "number" },
+            "protein": { "type": "number" },
+            "carbs": { "type": "number" },
+            "fats": { "type": "number" }
+          },
+          "required": ["calories", "protein", "carbs", "fats"]
+        }
+      },
+      "required": ["userId", "date", "entries", "totals"]
+    },
+    "WorkoutPlan": {
+      "title": "Workout Plan",
+      "description": "Predefined workout plans for different days.",
+      "type": "object",
+      "properties": {
+        "day": { "type": "string", "description": "The day name (e.g., Chest Day)." },
+        "isGlobal": { "type": "boolean", "description": "Whether this plan is visible to all users." },
+        "exercises": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "description": { "type": "string" },
+              "sets": { "type": "number" },
+              "reps": { "type": "string" },
+              "videoUrl": { "type": "string" }
+            },
+            "required": ["name", "sets", "reps"]
+          }
+        }
+      },
+      "required": ["day", "exercises"]
+    },
+    "WorkoutLog": {
+      "title": "Workout Log",
+      "description": "Logs of completed workouts by users.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "The UID of the user who performed the workout." },
+        "date": { "type": "string", "format": "date-time", "description": "When the workout was performed." },
+        "exercises": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "sets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reps": { "type": "number" },
+                    "weight": { "type": "number" }
+                  },
+                  "required": ["reps", "weight"]
+                }
+              }
+            },
+            "required": ["name", "sets"]
+          }
+        },
+        "completed": { "type": "boolean", "description": "Whether the workout was finished." },
+        "planId": { "type": "string", "description": "Reference to the workout plan used." }
+      },
+      "required": ["userId", "date", "exercises", "completed"]
+    },
+    "Invite": {
+      "title": "Invite",
+      "description": "Invite codes for new users.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "Email address of the user to invite." },
+        "name": { "type": "string", "description": "Full name of the user to invite." },
+        "role": { "type": "string", "enum": ["admin", "user"], "description": "The user's role." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "When the invite was created." },
+        "createdBy": { "type": "string", "description": "Email address of the admin who created the invite." }
+      },
+      "required": ["email", "name", "role", "createdAt", "createdBy"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User profile documents."
+    },
+    "/workoutPlans/{planId}": {
+      "schema": "WorkoutPlan",
+      "description": "Global workout plans available to all users."
+    },
+    "/workoutLogs/{logId}": {
+      "schema": "WorkoutLog",
+      "description": "User-specific workout logs."
+    },
+    "/invites/{inviteId}": {
+      "schema": "Invite",
+      "description": "Invite codes for new users."
+    },
+    "/dailyNutrition/{nutritionId}": {
+      "schema": "DailyNutrition",
+      "description": "Daily nutrition logs for users."
+    }
+  }
+}
