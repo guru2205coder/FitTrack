@@ -7,37 +7,55 @@ import express from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import admin from "firebase-admin";
+import { getFirestore } from "firebase-admin/firestore";
 import fs from "fs";
 import nodemailer from "nodemailer";
 
 // Load firebase config for project ID
 let firebaseConfig: any = {};
 try {
-  if (fs.existsSync("./firebase-applet-config.json")) {
-    firebaseConfig = JSON.parse(fs.readFileSync("./firebase-applet-config.json", "utf-8"));
+  const configPath = path.join(process.cwd(), "firebase-applet-config.json");
+  if (fs.existsSync(configPath)) {
+    firebaseConfig = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+    console.log("Loaded Firebase config for project:", firebaseConfig.projectId);
   }
 } catch (e) {
   console.warn("Could not load firebase-applet-config.json, falling back to environment variables.");
 }
 
 const serviceAccountKey = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
+const targetProjectId = firebaseConfig.projectId || process.env.FIREBASE_PROJECT_ID || "fittrack-pro-app-5fcf8";
 
 if (serviceAccountKey) {
-  // Use Service Account Key if provided (Required for Vercel)
-  const serviceAccount = JSON.parse(serviceAccountKey);
-  admin.initializeApp({
-    credential: admin.credential.cert(serviceAccount),
-    projectId: firebaseConfig.projectId || process.env.FIREBASE_PROJECT_ID,
-  });
+  console.log("Initializing Firebase Admin with Service Account Key for project:", targetProjectId);
+  try {
+    const serviceAccount = JSON.parse(serviceAccountKey);
+    // Ensure the service account project ID matches our target if possible
+    if (serviceAccount.project_id && serviceAccount.project_id !== targetProjectId) {
+      console.warn(`WARNING: Service account project ID (${serviceAccount.project_id}) does not match targetProjectId (${targetProjectId}).`);
+    }
+    admin.initializeApp({
+      credential: admin.credential.cert(serviceAccount),
+      projectId: targetProjectId,
+    });
+  } catch (err) {
+    console.error("Failed to parse FIREBASE_SERVICE_ACCOUNT_KEY. Ensure it is a valid JSON string.");
+    admin.initializeApp({ projectId: targetProjectId });
+  }
 } else {
-  // Fallback to default credentials (Works in AI Studio / Google Cloud)
+  console.log("Initializing Firebase Admin with Default Credentials for project:", targetProjectId);
+  console.error("CRITICAL ERROR: FIREBASE_SERVICE_ACCOUNT_KEY is missing.");
+  console.error(`The backend is currently using default credentials from project 608461033411.`);
+  console.error(`To manage users in ${targetProjectId}, you MUST add a Service Account Key as a secret named 'FIREBASE_SERVICE_ACCOUNT_KEY'.`);
   admin.initializeApp({
-    projectId: firebaseConfig.projectId || process.env.FIREBASE_PROJECT_ID,
+    projectId: targetProjectId,
   });
 }
 
 const auth = admin.auth();
-const db = admin.firestore();
+const db = firebaseConfig.firestoreDatabaseId 
+  ? getFirestore(firebaseConfig.firestoreDatabaseId)
+  : getFirestore();
 
 // Initialize Nodemailer transporter
 const transporter = nodemailer.createTransport({
@@ -94,7 +112,11 @@ app.post("/api/admin/send-invite-email", async (req, res) => {
     res.json({ success: true });
   } catch (error: any) {
     console.error("Error sending email via Gmail:", error);
-    res.status(500).json({ error: "Failed to send email. Check your Gmail App Password configuration." });
+    let errorMessage = "Failed to send email.";
+    if (error.message.includes('535-5.7.8')) {
+      errorMessage = "Invalid Gmail login. Please ensure you are using a 16-character App Password, not your regular password, and that 2FA is enabled.";
+    }
+    res.status(500).json({ error: errorMessage });
   }
 });
 
@@ -111,14 +133,35 @@ app.post("/api/admin/create-user", async (req, res) => {
   }
 
   try {
-    const password = Math.random().toString(36).slice(-8);
-    const userRecord = await auth.createUser({
-      email,
-      password,
-      displayName: name,
-    });
+    let userRecord;
+    let password = Math.random().toString(36).slice(-8);
+    let isExistingUser = false;
 
-    // Create user profile in Firestore
+    try {
+      userRecord = await auth.getUserByEmail(email);
+      isExistingUser = true;
+      console.log(`User ${email} already exists in Auth, updating password and Firestore profile.`);
+      
+      // Update existing user's password so we can send it in the email
+      await auth.updateUser(userRecord.uid, {
+        password: password,
+        displayName: name
+      });
+    } catch (authError: any) {
+      if (authError.code === 'auth/user-not-found') {
+        userRecord = await auth.createUser({
+          email,
+          password,
+          displayName: name,
+        });
+        console.log(`Created new Auth user for ${email}`);
+      } else {
+        throw authError;
+      }
+    }
+
+    // Create or update user profile in Firestore
+    // Explicitly set isDeleted to false and clear deletedAt to reactivate soft-deleted users
     await db.collection("users").doc(userRecord.uid).set({
       uid: userRecord.uid,
       name,
@@ -127,8 +170,14 @@ app.post("/api/admin/create-user", async (req, res) => {
       createdAt: new Date().toISOString(),
       needsPasswordChange: true,
       membershipStatus: "none",
-      assignedPlans: []
-    });
+      assignedPlans: [],
+      isDeleted: false,
+      deletedAt: null
+    }, { merge: true });
+
+    let emailErrorWarning = null;
+    const emailSubject = isExistingUser ? 'FitTrack - Account Reactivated' : 'Welcome to FitTrack - Your Account Credentials';
+    const emailGreeting = isExistingUser ? `Your account has been reactivated on FitTrack.` : `An account has been created for you on FitTrack.`;
 
     // Send real email with password
     if (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) {
@@ -136,13 +185,13 @@ app.post("/api/admin/create-user", async (req, res) => {
         const mailOptions = {
           from: `"FitTrack" <${process.env.GMAIL_USER}>`,
           to: email,
-          subject: 'Welcome to FitTrack - Your Account Credentials',
-          text: `Hi ${name},\n\nAn account has been created for you on FitTrack.\n\nYour login credentials are:\nEmail: ${email}\nPassword: ${password}\n\nPlease log in and change your password as soon as possible.\n\nLogin here: ${process.env.APP_URL || 'https://ais-dev-ltlws5tn4g4n4efcbmwjgk-608461033411.asia-east1.run.app'}/login`,
+          subject: emailSubject,
+          text: `Hi ${name},\n\n${emailGreeting}\n\nYour login credentials are:\nEmail: ${email}\nPassword: ${password}\n\nPlease log in and change your password as soon as possible.\n\nLogin here: ${process.env.APP_URL || 'https://ais-dev-ltlws5tn4g4n4efcbmwjgk-608461033411.asia-east1.run.app'}/login`,
           html: `
             <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e5e7eb; border-radius: 12px;">
-              <h2 style="color: #059669;">Welcome to FitTrack!</h2>
+              <h2 style="color: #059669;">${isExistingUser ? 'Welcome Back!' : 'Welcome to FitTrack!'}</h2>
               <p>Hi ${name},</p>
-              <p>An account has been created for you. You can now log in using the following credentials:</p>
+              <p>${emailGreeting} You can log in using the following credentials:</p>
               <div style="background-color: #f3f4f6; padding: 15px; border-radius: 8px; margin: 20px 0;">
                 <p style="margin: 5px 0;"><strong>Email:</strong> ${email}</p>
                 <p style="margin: 5px 0;"><strong>Password:</strong> ${password}</p>
@@ -158,28 +207,98 @@ app.post("/api/admin/create-user", async (req, res) => {
         };
         await transporter.sendMail(mailOptions);
         console.log(`Credentials email sent to ${email}`);
-      } catch (emailError) {
+      } catch (emailError: any) {
         console.error("Error sending credentials email:", emailError);
-        // We don't fail the whole request if email fails, but we log it
+        emailErrorWarning = "Failed to send credentials email.";
+        if (emailError.message.includes('535-5.7.8')) {
+          emailErrorWarning = "Invalid Gmail login. Please ensure you are using a 16-character App Password, not your regular password, and that 2FA is enabled.";
+        }
       }
     } else {
       console.warn("Gmail credentials not configured. Skipping credentials email.");
+      emailErrorWarning = "Gmail credentials not configured. Email was not sent.";
     }
     
     res.json({ 
       success: true, 
       uid: userRecord.uid, 
-      password // Still returning password in response just in case
+      password,
+      emailWarning: emailErrorWarning
     });
   } catch (error: any) {
     console.error("Error creating user:", error);
-    if (error.message.includes('identitytoolkit.googleapis.com')) {
-      res.status(403).json({ error: "Identity Toolkit API is disabled. Please enable it in your Google Cloud Console to create users." });
+    const errorMessage = error.message || String(error);
+    if (errorMessage.includes('identitytoolkit.googleapis.com')) {
+      const projectId = firebaseConfig.projectId || "fittrack-pro-app-5fcf8";
+      res.json({ 
+        success: false,
+        error: "Identity Toolkit API is disabled. You MUST enable it in your Google Cloud Console to create users. Visit the link in the error details below.",
+        details: `https://console.developers.google.com/apis/api/identitytoolkit.googleapis.com/overview?project=${projectId}`
+      });
     } else {
-      res.status(500).json({ error: error.message });
+      res.json({ success: false, error: errorMessage });
     }
   }
 });
+
+// Bootstrap Admin User
+async function bootstrapAdmin() {
+  const adminEmail = "gururajkaki378@gmail.com";
+  const adminPassword = "220503@Gk";
+  try {
+    console.log(`[Bootstrap] Checking for admin user (${adminEmail}) in project: ${targetProjectId}`);
+    await auth.getUserByEmail(adminEmail);
+    console.log("[Bootstrap] Admin user already exists.");
+  } catch (error: any) {
+    if (error.code === 'auth/user-not-found') {
+      try {
+        console.log("[Bootstrap] Admin user not found. Creating...");
+        const userRecord = await auth.createUser({
+          email: adminEmail,
+          password: adminPassword,
+          displayName: "Admin",
+        });
+
+        const userData = {
+          uid: userRecord.uid,
+          name: "Admin",
+          email: adminEmail,
+          role: "admin",
+          createdAt: new Date().toISOString(),
+          membershipStatus: "active",
+          assignedPlans: []
+        };
+
+        try {
+          await db.collection("users").doc(userRecord.uid).set(userData);
+        } catch (dbError: any) {
+          if (dbError.message.includes('NOT_FOUND') && firebaseConfig.firestoreDatabaseId) {
+            console.warn(`[Bootstrap] Named database '${firebaseConfig.firestoreDatabaseId}' not found. Falling back to (default) database.`);
+            const defaultDb = getFirestore();
+            await defaultDb.collection("users").doc(userRecord.uid).set(userData);
+          } else {
+            throw dbError;
+          }
+        }
+        console.log("[Bootstrap] Admin user bootstrapped successfully.");
+      } catch (createError: any) {
+        console.error("[Bootstrap] Error creating admin user:", createError.message);
+        if (createError.message.includes('identitytoolkit.googleapis.com')) {
+          console.error(`[Bootstrap] CRITICAL: Identity Toolkit API is disabled or the backend is using the wrong project.`);
+          console.error(`[Bootstrap] Ensure you have added 'FIREBASE_SERVICE_ACCOUNT_KEY' to Secrets.`);
+          console.error(`[Bootstrap] Enable API here: https://console.developers.google.com/apis/api/identitytoolkit.googleapis.com/overview?project=${targetProjectId}`);
+        }
+      }
+    } else {
+      console.error("[Bootstrap] Error checking for admin user:", error.message);
+      if (error.message.includes('identitytoolkit.googleapis.com')) {
+        console.warn(`[Bootstrap] Identity Toolkit API error for project: ${targetProjectId}`);
+        console.warn(`[Bootstrap] If this project ID is 608461033411, you are missing the Service Account Key.`);
+      }
+    }
+  }
+}
+bootstrapAdmin();
 
 // Admin: Delete User
 app.post("/api/admin/delete-user", async (req, res) => {

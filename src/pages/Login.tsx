@@ -4,10 +4,11 @@
  */
 
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { signInWithEmailAndPassword } from 'firebase/auth';
-import { auth } from '../firebase';
-import { Dumbbell, Mail, Lock, ArrowRight } from 'lucide-react';
+import { useNavigate, Link } from 'react-router-dom';
+import { signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
+import { auth, db } from '../firebase';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { Dumbbell, Mail, Lock, ArrowRight, Chrome } from 'lucide-react';
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -15,6 +16,39 @@ export default function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+
+  const handleGoogleSignIn = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const provider = new GoogleAuthProvider();
+      const result = await signInWithPopup(auth, provider);
+      const user = result.user;
+
+      const docRef = doc(db, 'users', user.uid);
+      const docSnap = await getDoc(docRef);
+
+      if (!docSnap.exists()) {
+        await setDoc(docRef, {
+          uid: user.uid,
+          name: user.displayName || 'User',
+          email: user.email,
+          phone: user.phoneNumber || '',
+          createdAt: new Date().toISOString(),
+          role: (user.email === 'gururajkaki378@gmail.com' || user.email === 'gururajkaki2@gmail.com') ? 'admin' : 'user',
+        });
+      }
+      navigate('/');
+    } catch (err: any) {
+      if (err.code === 'auth/operation-not-allowed') {
+        setError('Google Sign-In is not enabled. Please enable it in the Firebase Console.');
+      } else {
+        setError(err.message || 'Failed to sign in with Google');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -24,8 +58,13 @@ export default function Login() {
       await signInWithEmailAndPassword(auth, email, password);
       navigate('/');
     } catch (err: any) {
+      console.error("Login error:", err);
       if (err.code === 'auth/operation-not-allowed') {
-        setError('Email/Password authentication is not enabled. Please enable it in the Firebase Console.');
+        setError('Email/Password authentication is not enabled in your Firebase project. Please enable it in the Firebase Console under Authentication > Sign-in method.');
+      } else if (err.code === 'auth/invalid-credential' || err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password') {
+        setError('Invalid email or password. If you haven\'t created an account yet, please use the Register page.');
+      } else if (err.message?.includes('identitytoolkit.googleapis.com')) {
+        setError('Identity Toolkit API is disabled. Please enable it in the Google Cloud Console for your project.');
       } else {
         setError(err.message || 'Failed to login');
       }
@@ -98,12 +137,34 @@ export default function Login() {
                 </>
               )}
             </button>
+
+            <div className="relative my-6">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-stone-200"></div>
+              </div>
+              <div className="relative flex justify-center text-sm">
+                <span className="px-2 bg-white text-stone-500">Or continue with</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={loading}
+              className="w-full bg-white hover:bg-stone-50 text-stone-700 font-bold py-3 px-4 border border-stone-200 rounded-xl flex items-center justify-center gap-2 transition-all disabled:opacity-50"
+            >
+              <Chrome className="w-5 h-5 text-emerald-600" />
+              Google
+            </button>
           </form>
         </div>
 
         <div className="p-6 bg-stone-50 border-t border-stone-200 text-center">
           <p className="text-stone-600 text-sm">
-            Please contact your administrator for an invite link to join FitTrack.
+            Don't have an account?{' '}
+            <Link to="/register" className="text-emerald-600 font-bold hover:underline">
+              Register here
+            </Link>
           </p>
         </div>
       </div>

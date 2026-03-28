@@ -8,13 +8,14 @@ import { useNavigate } from 'react-router-dom';
 import { auth, db } from '../firebase';
 import { updatePassword } from 'firebase/auth';
 import { doc, updateDoc } from 'firebase/firestore';
-import { Lock, Save, ArrowLeft } from 'lucide-react';
+import { Lock, Save, ArrowLeft, CheckCircle2 } from 'lucide-react';
 
 export default function ChangePassword() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState(false);
   const navigate = useNavigate();
 
   const handleUpdate = async (e: React.FormEvent) => {
@@ -42,7 +43,17 @@ export default function ChangePassword() {
         needsPasswordChange: false
       });
 
-      navigate('/');
+      setSuccess(true);
+      
+      // Attempt to close the window after a short delay if it was opened as a popup
+      setTimeout(() => {
+        try {
+          window.close();
+        } catch (e) {
+          console.log('Could not close window automatically');
+        }
+      }, 2000);
+
     } catch (err: any) {
       console.error('Error updating password:', err);
       setError(err.message || 'Failed to update password');
@@ -50,6 +61,36 @@ export default function ChangePassword() {
       setLoading(false);
     }
   };
+
+  if (success) {
+    return (
+      <div className="max-w-md mx-auto space-y-8 animate-in fade-in zoom-in duration-500">
+        <div className="bg-white p-8 rounded-3xl border border-stone-200 shadow-xl shadow-stone-200/50 text-center space-y-6">
+          <div className="w-20 h-20 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
+            <CheckCircle2 className="w-10 h-10" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-3xl font-bold text-stone-900">Password Updated!</h2>
+            <p className="text-stone-500">Your password has been successfully changed. You can now close this window or continue to the dashboard.</p>
+          </div>
+          <div className="flex flex-col gap-3">
+            <button
+              onClick={() => navigate('/')}
+              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-4 rounded-2xl shadow-lg shadow-emerald-600/20 transition-all"
+            >
+              Go to Dashboard
+            </button>
+            <button
+              onClick={() => window.close()}
+              className="w-full bg-stone-100 hover:bg-stone-200 text-stone-600 font-bold py-4 rounded-2xl transition-all"
+            >
+              Close Window
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-md mx-auto space-y-8 animate-in fade-in duration-500">

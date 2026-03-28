@@ -170,17 +170,20 @@ export default function Nutrition() {
         carbs: Math.round(data.carbs),
         fats: Math.round(data.fats)
       }));
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error searching food:", error);
-      alert("Could not find nutrition data for this food. Please enter manually.");
+      if (error.message?.includes('429') || error.message?.toLowerCase().includes('rate')) {
+        alert("AI search rate limit reached. Please wait a moment or enter data manually.");
+      } else {
+        alert("Could not find nutrition data for this food. Please enter manually.");
+      }
     } finally {
       setIsSearching(false);
     }
   };
 
   const fetchSuggestions = async (input: string) => {
-    if (input.length < 2) {
-      setSuggestions([]);
+    if (input.length < 2 || isSuggesting) {
       return;
     }
 
@@ -202,8 +205,9 @@ export default function Nutrition() {
       if (Array.isArray(data)) {
         setSuggestions(data);
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error fetching suggestions:", error);
+      // Don't alert for suggestions as it's a background task
     } finally {
       setIsSuggesting(false);
     }

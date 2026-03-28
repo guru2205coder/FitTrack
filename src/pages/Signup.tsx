@@ -37,7 +37,7 @@ export default function Signup() {
           email: user.email,
           phone: user.phoneNumber || '',
           createdAt: new Date().toISOString(),
-          role: user.email === 'gururajkaki378@gmail.com' ? 'admin' : 'user',
+          role: (user.email === 'gururajkaki378@gmail.com' || user.email === 'gururajkaki2@gmail.com') ? 'admin' : 'user',
         });
       }
       navigate('/');
@@ -68,13 +68,16 @@ export default function Signup() {
         email,
         phone,
         createdAt: new Date().toISOString(),
-        role: email === 'gururajkaki378@gmail.com' ? 'admin' : 'user',
+        role: (email === 'gururajkaki378@gmail.com' || email === 'gururajkaki2@gmail.com') ? 'admin' : 'user',
       });
 
       navigate('/');
     } catch (err: any) {
+      console.error("Signup error:", err);
       if (err.code === 'auth/operation-not-allowed') {
-        setError('Email/Password authentication is not enabled. Please enable it in the Firebase Console or use Google Sign-In.');
+        setError('Email/Password authentication is not enabled in your Firebase project. Please enable it in the Firebase Console under Authentication > Sign-in method.');
+      } else if (err.message?.includes('identitytoolkit.googleapis.com')) {
+        setError('Identity Toolkit API is disabled. Please enable it in the Google Cloud Console for your project.');
       } else {
         setError(err.message || 'Failed to create account');
       }

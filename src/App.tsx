@@ -23,61 +23,10 @@ import Layout from './components/Layout';
 import { UserProfile } from './types';
 import { seedWorkoutPlans } from './seed';
 
+import { useFirebase } from './components/FirebaseProvider';
+
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      setUser(firebaseUser);
-      if (firebaseUser) {
-        // Trigger seeding if needed
-        seedWorkoutPlans();
-        
-        const docRef = doc(db, 'users', firebaseUser.uid);
-        let docSnap = await getDoc(docRef);
-        
-        // Auto-promote admin email ONLY if role is missing (bootstrapping)
-        if (docSnap.exists()) {
-          const data = docSnap.data() as UserProfile;
-          
-          // Check if user is soft-deleted
-          if (data.isDeleted) {
-            await auth.signOut();
-            setUser(null);
-            setProfile(null);
-            setLoading(false);
-            return;
-          }
-
-          if ((firebaseUser.email === 'gururajkaki378@gmail.com' || firebaseUser.email === 'gururajkaki2@gmail.com') && !data.role) {
-            await updateDoc(docRef, { role: 'admin' });
-            docSnap = await getDoc(docRef); // Refresh
-          }
-          setProfile(docSnap.data() as UserProfile);
-        } else if (firebaseUser.email === 'gururajkaki378@gmail.com' || firebaseUser.email === 'gururajkaki2@gmail.com') {
-          // Create profile if it doesn't exist for admin
-          const adminProfile = {
-            uid: firebaseUser.uid,
-            name: firebaseUser.displayName || 'Admin',
-            email: firebaseUser.email,
-            createdAt: new Date().toISOString(),
-            role: 'admin',
-            membershipStatus: 'active',
-            membershipExpiry: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
-          };
-          await setDoc(docRef, adminProfile);
-          setProfile(adminProfile as UserProfile);
-        }
-      } else {
-        setProfile(null);
-      }
-      setLoading(false);
-    });
-
-    return () => unsubscribe();
-  }, []);
+  const { user, profile, loading } = useFirebase();
 
   if (loading) {
     return (

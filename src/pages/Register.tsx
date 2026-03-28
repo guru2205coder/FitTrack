@@ -82,6 +82,15 @@ export default function Register() {
       await deleteDoc(doc(db, 'invites', inviteCode!));
 
       setSuccess(true);
+
+      // Attempt to close the window after a short delay if it was opened as a popup
+      setTimeout(() => {
+        try {
+          window.close();
+        } catch (e) {
+          console.log('Could not close window automatically');
+        }
+      }, 2000);
     } catch (err: any) {
       console.error('Registration error:', err);
       alert(err.message);
@@ -131,12 +140,20 @@ export default function Register() {
             <h2 className="text-2xl font-bold text-stone-900">Welcome to FitTrack!</h2>
             <p className="text-stone-500">Your account has been created successfully. You can now start tracking your workouts.</p>
           </div>
-          <button 
-            onClick={() => navigate('/')}
-            className="w-full bg-emerald-600 text-white font-bold py-4 rounded-2xl hover:bg-emerald-700 shadow-lg shadow-emerald-600/20 transition-all"
-          >
-            Go to Dashboard
-          </button>
+          <div className="flex flex-col gap-3">
+            <button 
+              onClick={() => navigate('/')}
+              className="w-full bg-emerald-600 text-white font-bold py-4 rounded-2xl hover:bg-emerald-700 shadow-lg shadow-emerald-600/20 transition-all"
+            >
+              Go to Dashboard
+            </button>
+            <button
+              onClick={() => window.close()}
+              className="w-full bg-stone-100 hover:bg-stone-200 text-stone-600 font-bold py-4 rounded-2xl transition-all"
+            >
+              Close Window
+            </button>
+          </div>
         </div>
       </div>
     );

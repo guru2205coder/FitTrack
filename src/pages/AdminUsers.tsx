@@ -11,6 +11,7 @@ import { User, Search, Shield, Calendar, Dumbbell, CheckCircle2, XCircle, Clock,
 import { Link } from 'react-router-dom';
 import { format } from 'date-fns';
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrorHandler';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 export default function AdminUsers() {
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -24,6 +25,7 @@ export default function AdminUsers() {
   const [creating, setCreating] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
   const [createdPassword, setCreatedPassword] = useState<string | null>(null);
+  const [emailWarning, setEmailWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -56,6 +58,7 @@ export default function AdminUsers() {
     e.preventDefault();
     setCreating(true);
     setError(null);
+    setEmailWarning(null);
     try {
       const response = await fetch('/api/admin/create-user', {
         method: 'POST',
@@ -68,17 +71,42 @@ export default function AdminUsers() {
         })
       });
 
-      const result = await response.json();
+      const contentType = response.headers.get("content-type");
+      let result;
+      if (contentType && contentType.includes("application/json")) {
+        result = await response.json();
+      } else {
+        const text = await response.text();
+        throw new Error(`Server Error: ${text.substring(0, 150)}...`);
+      }
 
-      if (!response.ok) {
+      if (!response.ok || result.success === false) {
         throw new Error(result.error || 'Failed to create user');
       }
 
       setCreatedPassword(result.password);
+      setEmailWarning(result.emailWarning);
       fetchData(); // Refresh user list
     } catch (err: any) {
       console.error('Error creating user:', err);
-      setError(err.message);
+      let msg: any = err.message;
+      if (typeof msg === 'string' && msg.includes('Identity Toolkit API')) {
+        msg = (
+          <div className="space-y-2">
+            <p><strong>Identity Toolkit API is disabled.</strong></p>
+            <p>You must enable this API in your Google Cloud Console to create users.</p>
+            <a 
+              href={`https://console.developers.google.com/apis/api/identitytoolkit.googleapis.com/overview?project=${firebaseConfig.projectId}`} 
+              target="_blank" 
+              rel="noopener noreferrer"
+              className="inline-block bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold hover:bg-emerald-700 transition-all mt-2"
+            >
+              Enable API Now
+            </a>
+          </div>
+        );
+      }
+      setError(msg);
     } finally {
       setCreating(false);
     }
@@ -165,12 +193,19 @@ export default function AdminUsers() {
         })
       });
 
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to delete user');
+      const contentType = response.headers.get("content-type");
+      let result;
+      if (contentType && contentType.includes("application/json")) {
+        result = await response.json();
+      } else {
+        const text = await response.text();
+        throw new Error(`Server Error: ${text.substring(0, 150)}...`);
       }
 
-      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to delete user');
+      }
+
       console.log(result.message);
       
       setUsers(prev => prev.filter(u => u.uid !== selectedUser.uid));
@@ -473,7 +508,17 @@ export default function AdminUsers() {
                     <CheckCircle2 className="w-8 h-8" />
                   </div>
                   <h4 className="text-xl font-bold text-stone-900">User Created!</h4>
-                  <p className="text-stone-500 text-sm">An email with login credentials has been sent to <strong>{newUser.email}</strong>.</p>
+                  {emailWarning ? (
+                    <div className="p-4 bg-amber-50 border border-amber-100 rounded-2xl flex items-start gap-3 text-amber-700 text-sm text-left">
+                      <AlertTriangle className="w-5 h-5 shrink-0" />
+                      <div>
+                        <p className="font-bold mb-1">Email not sent</p>
+                        <p>{emailWarning}</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-stone-500 text-sm">An email with login credentials has been sent to <strong>{newUser.email}</strong>.</p>
+                  )}
                 </div>
 
                 <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
@@ -512,7 +557,7 @@ export default function AdminUsers() {
               {error && (
                 <div className="p-4 bg-red-50 border border-red-100 rounded-2xl flex items-start gap-3 text-red-600 text-sm">
                   <AlertTriangle className="w-5 h-5 shrink-0" />
-                  <p>{error}</p>
+                  <div className="flex-1">{error}</div>
                 </div>
               )}
               <div className="space-y-4">

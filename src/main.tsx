@@ -4,10 +4,14 @@ import App from './App.tsx';
 import './index.css';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
+import { FirebaseProvider } from './components/FirebaseProvider';
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      <FirebaseProvider>
+        <App />
+      </FirebaseProvider>
     </ErrorBoundary>
   </StrictMode>,
 );
