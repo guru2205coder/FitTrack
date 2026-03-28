@@ -7,7 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { collection, getDocs, doc, updateDoc, query, where, addDoc, setDoc } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { UserProfile, WorkoutPlan } from '../types';
-import { User, Search, Shield, Calendar, Dumbbell, CheckCircle2, XCircle, Clock, ArrowLeft, ChevronRight, Plus, X, Copy, Check, FileText, Mail } from 'lucide-react';
+import { User, Search, Shield, Calendar, Dumbbell, CheckCircle2, XCircle, Clock, ArrowLeft, ChevronRight, Plus, X, Copy, Check, FileText, Mail, Trash2, AlertTriangle } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { format } from 'date-fns';
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrorHandler';
@@ -23,14 +23,19 @@ export default function AdminUsers() {
   const [newUser, setNewUser] = useState({ email: '', name: '', role: 'user' });
   const [creating, setCreating] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
-  const [inviteLink, setInviteLink] = useState<string | null>(null);
+  const [createdPassword, setCreatedPassword] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const fetchData = async () => {
     try {
       setLoading(true);
       const usersSnap = await getDocs(collection(db, 'users'));
-      const usersData = usersSnap.docs.map(doc => ({ ...doc.data() } as UserProfile));
+      const usersData = usersSnap.docs
+        .map(doc => ({ uid: doc.id, ...doc.data() } as UserProfile))
+        .filter(u => !u.isDeleted);
       setUsers(usersData);
 
       const plansSnap = await getDocs(collection(db, 'workoutPlans'));
@@ -50,53 +55,38 @@ export default function AdminUsers() {
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreating(true);
+    setError(null);
     try {
-      // 1. Create invite document in Firestore
-      const inviteRef = await addDoc(collection(db, 'invites'), {
-        email: newUser.email,
-        name: newUser.name,
-        role: newUser.role,
-        createdAt: new Date().toISOString(),
-        createdBy: auth.currentUser?.email
+      const response = await fetch('/api/admin/create-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: newUser.email,
+          name: newUser.name,
+          role: newUser.role,
+          adminEmail: auth.currentUser?.email
+        })
       });
 
-      const link = `${window.location.origin}/register?code=${inviteRef.id}`;
-      setInviteLink(link);
+      const result = await response.json();
 
-      // 2. Attempt to send automated email via backend
-      setSendingEmail(true);
-      try {
-        const response = await fetch('/api/admin/send-invite-email', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: newUser.email,
-            name: newUser.name,
-            inviteLink: link
-          })
-        });
-
-        if (!response.ok) {
-          const errorData = await response.json();
-          console.warn('Automated email failed:', errorData.error);
-        } else {
-          console.log('Automated email sent successfully');
-        }
-      } catch (err) {
-        console.error('Network error sending automated email:', err);
-      } finally {
-        setSendingEmail(false);
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to create user');
       }
-    } catch (error: any) {
-      handleFirestoreError(error, OperationType.CREATE, 'invites');
+
+      setCreatedPassword(result.password);
+      fetchData(); // Refresh user list
+    } catch (err: any) {
+      console.error('Error creating user:', err);
+      setError(err.message);
     } finally {
       setCreating(false);
     }
   };
 
   const copyToClipboard = () => {
-    if (inviteLink) {
-      navigator.clipboard.writeText(inviteLink);
+    if (createdPassword) {
+      navigator.clipboard.writeText(createdPassword);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
@@ -158,6 +148,40 @@ export default function AdminUsers() {
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  };
+
+  const handleDeleteUser = async () => {
+    if (!selectedUser || !auth.currentUser) return;
+    
+    setDeleting(true);
+    try {
+      const response = await fetch('/api/admin/delete-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uid: selectedUser.uid,
+          adminEmail: auth.currentUser.email
+        })
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to delete user');
+      }
+
+      const result = await response.json();
+      console.log(result.message);
+      
+      setUsers(prev => prev.filter(u => u.uid !== selectedUser.uid));
+      setIsDeleteModalOpen(false);
+      setIsModalOpen(false);
+      setSelectedUser(null);
+    } catch (error: any) {
+      console.error('Error deleting user:', error);
+      alert(`Error: ${error.message}`);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -406,10 +430,17 @@ export default function AdminUsers() {
               </section>
             </div>
 
-            <div className="p-8 bg-stone-50 border-t border-stone-100">
+            <div className="p-8 bg-stone-50 border-t border-stone-100 flex gap-4">
+              <button 
+                onClick={() => setIsDeleteModalOpen(true)}
+                className="flex-1 bg-red-50 text-red-600 font-bold py-4 rounded-2xl hover:bg-red-100 transition-all flex items-center justify-center gap-2"
+              >
+                <Trash2 className="w-5 h-5" />
+                Delete User
+              </button>
               <button 
                 onClick={() => setIsModalOpen(false)}
-                className="w-full bg-stone-900 text-white font-bold py-4 rounded-2xl hover:bg-stone-800 transition-all"
+                className="flex-[2] bg-stone-900 text-white font-bold py-4 rounded-2xl hover:bg-stone-800 transition-all"
               >
                 Done
               </button>
@@ -426,7 +457,7 @@ export default function AdminUsers() {
               <button 
                 onClick={() => {
                   setIsCreateModalOpen(false);
-                  setInviteLink(null);
+                  setCreatedPassword(null);
                   setNewUser({ email: '', name: '', role: 'user' });
                 }}
                 className="p-2 hover:bg-stone-100 rounded-full transition-colors"
@@ -435,29 +466,22 @@ export default function AdminUsers() {
               </button>
             </div>
 
-            {inviteLink ? (
+            {createdPassword ? (
               <div className="p-8 space-y-6 animate-in slide-in-from-bottom-4 duration-300">
                 <div className="text-center space-y-2">
                   <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-4">
                     <CheckCircle2 className="w-8 h-8" />
                   </div>
-                  <h4 className="text-xl font-bold text-stone-900">Invite Created!</h4>
-                  {sendingEmail ? (
-                    <p className="text-emerald-600 text-sm animate-pulse flex items-center justify-center gap-2">
-                      <Mail className="w-4 h-4" /> Sending automated email...
-                    </p>
-                  ) : (
-                    <p className="text-stone-500 text-sm">Send this registration link to the user. They will be able to set their own password.</p>
-                  )}
+                  <h4 className="text-xl font-bold text-stone-900">User Created!</h4>
+                  <p className="text-stone-500 text-sm">An email with login credentials has been sent to <strong>{newUser.email}</strong>.</p>
                 </div>
 
                 <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
-                  <label className="block text-[10px] font-bold text-stone-400 uppercase tracking-widest">Registration Link</label>
-                  <p className="text-[10px] text-stone-400 mt-1">Copy the link, open your email app, or copy the full draft.</p>
+                  <label className="block text-[10px] font-bold text-stone-400 uppercase tracking-widest">Temporary Password</label>
                   <div className="flex gap-2">
                     <input
                       readOnly
-                      value={inviteLink}
+                      value={createdPassword}
                       className="flex-1 bg-white border border-stone-200 rounded-xl px-3 py-2 text-xs font-mono text-stone-600 outline-none"
                     />
                     <button
@@ -469,38 +493,14 @@ export default function AdminUsers() {
                     >
                       {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                     </button>
-                    <button
-                      onClick={() => {
-                        const subject = encodeURIComponent("Welcome to FitTrack!");
-                        const body = encodeURIComponent(`Hi ${newUser.name},\n\nYou've been invited to join FitTrack. Please complete your registration using the link below:\n\n${inviteLink}\n\nSee you there!`);
-                        const mailtoUrl = `mailto:${newUser.email}?subject=${subject}&body=${body}`;
-                        window.open(mailtoUrl, '_blank');
-                      }}
-                      className="p-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 transition-all flex items-center justify-center"
-                      title="Send via Email"
-                    >
-                      <Mail className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => {
-                        const draft = `Hi ${newUser.name},\n\nYou've been invited to join FitTrack. Please complete your registration using the link below:\n\n${inviteLink}\n\nSee you there!`;
-                        navigator.clipboard.writeText(draft);
-                        alert('Email draft copied to clipboard!');
-                      }}
-                      className="p-2 bg-stone-100 text-stone-600 rounded-xl hover:bg-stone-200 transition-all flex items-center justify-center"
-                      title="Copy Email Draft"
-                    >
-                      <FileText className="w-4 h-4" />
-                    </button>
                   </div>
                 </div>
 
                 <button
                   onClick={() => {
                     setIsCreateModalOpen(false);
-                    setInviteLink(null);
+                    setCreatedPassword(null);
                     setNewUser({ email: '', name: '', role: 'user' });
-                    fetchData();
                   }}
                   className="w-full bg-stone-900 text-white font-bold py-4 rounded-2xl hover:bg-stone-800 transition-all"
                 >
@@ -509,6 +509,12 @@ export default function AdminUsers() {
               </div>
             ) : (
               <form onSubmit={handleCreateUser} className="p-8 space-y-6">
+              {error && (
+                <div className="p-4 bg-red-50 border border-red-100 rounded-2xl flex items-start gap-3 text-red-600 text-sm">
+                  <AlertTriangle className="w-5 h-5 shrink-0" />
+                  <p>{error}</p>
+                </div>
+              )}
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-stone-500 uppercase tracking-widest mb-2">Full Name</label>
@@ -569,6 +575,42 @@ export default function AdminUsers() {
               </div>
             </form>
           )}
+        </div>
+      </div>
+    )}
+    {/* Delete Confirmation Modal */}
+    {isDeleteModalOpen && selectedUser && (
+      <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl p-8 space-y-6 animate-in zoom-in duration-200">
+          <div className="text-center space-y-4">
+            <div className="w-16 h-16 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-8 h-8" />
+            </div>
+            <h3 className="text-xl font-bold text-stone-900">Delete User?</h3>
+            <p className="text-stone-500 text-sm">
+              Are you sure you want to delete <strong>{selectedUser.name}</strong>? This action will permanently remove their account and cannot be undone.
+            </p>
+          </div>
+
+          <div className="flex gap-4">
+            <button
+              onClick={() => setIsDeleteModalOpen(false)}
+              className="flex-1 bg-stone-100 text-stone-600 font-bold py-3 rounded-xl hover:bg-stone-200 transition-all"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleDeleteUser}
+              disabled={deleting}
+              className="flex-1 bg-red-600 text-white font-bold py-3 rounded-xl hover:bg-red-700 shadow-lg shadow-red-600/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {deleting ? (
+                <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              ) : (
+                'Delete'
+              )}
+            </button>
+          </div>
         </div>
       </div>
     )}

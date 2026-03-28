@@ -40,7 +40,17 @@ export default function App() {
         
         // Auto-promote admin email ONLY if role is missing (bootstrapping)
         if (docSnap.exists()) {
-          const data = docSnap.data();
+          const data = docSnap.data() as UserProfile;
+          
+          // Check if user is soft-deleted
+          if (data.isDeleted) {
+            await auth.signOut();
+            setUser(null);
+            setProfile(null);
+            setLoading(false);
+            return;
+          }
+
           if ((firebaseUser.email === 'gururajkaki378@gmail.com' || firebaseUser.email === 'gururajkaki2@gmail.com') && !data.role) {
             await updateDoc(docRef, { role: 'admin' });
             docSnap = await getDoc(docRef); // Refresh

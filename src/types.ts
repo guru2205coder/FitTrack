@@ -49,6 +49,8 @@ export interface UserProfile {
   membershipExpiry?: string;
   assignedPlans?: string[];
   needsPasswordChange?: boolean;
+  isDeleted?: boolean;
+  deletedAt?: string;
   nutritionGoal?: NutritionGoal;
   physicalMetrics?: PhysicalMetrics;
 }
